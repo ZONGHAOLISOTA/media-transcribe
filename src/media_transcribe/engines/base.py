@@ -27,7 +27,7 @@ from ..datatypes import (  # noqa: F401 - re-exported as the engine-facing API
 )
 
 _REGISTRY: dict[str, "Engine"] = {}
-_LOAD_ERRORS: dict[str, str] = {}  # third-party engine -> why it could not be loaded
+_PLUGIN_PROBLEMS: dict[str, str] = {}  # third-party engine -> why it is not in use
 
 
 class Engine(ABC):
@@ -82,13 +82,13 @@ def register(engine: "Engine") -> None:
     _REGISTRY[engine.name] = engine
 
 
-def record_load_error(name: str, error: str) -> None:
-    _LOAD_ERRORS[name] = error
+def record_plugin_problem(name: str, problem: str) -> None:
+    _PLUGIN_PROBLEMS[name] = problem
 
 
-def load_errors() -> dict[str, str]:
-    """Third-party engines that could not be loaded, and why."""
-    return dict(_LOAD_ERRORS)
+def plugin_problems() -> dict[str, str]:
+    """Third-party engines that are installed but not in use, and why."""
+    return dict(_PLUGIN_PROBLEMS)
 
 
 def default_engine() -> str:
@@ -100,8 +100,8 @@ def get_engine(name: str) -> "Engine":
     try:
         return _REGISTRY[name]
     except KeyError:
-        if name in _LOAD_ERRORS:
-            raise KeyError(f"engine {name!r} could not be loaded: {_LOAD_ERRORS[name]}") from None
+        if name in _PLUGIN_PROBLEMS:
+            raise KeyError(f"engine {name!r} {_PLUGIN_PROBLEMS[name]}") from None
         raise KeyError(
             f"unknown engine {name!r}; available: {', '.join(available_engines()) or '(none)'}"
         ) from None

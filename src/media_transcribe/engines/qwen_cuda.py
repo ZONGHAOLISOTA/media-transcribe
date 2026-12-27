@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import importlib
 import importlib.util
+import json
 import os
 import sys
 from pathlib import Path
@@ -34,9 +35,13 @@ ALIGNER_MODEL = "Qwen/Qwen3-ForcedAligner-0.6B"
 MODEL_ALIASES = {"0.6b": "Qwen/Qwen3-ASR-0.6B", "1.7b": "Qwen/Qwen3-ASR-1.7B"}
 _MLX_ONLY = {"0.6b-4bit", "0.6b-8bit", "1.7b-4bit", "1.7b-8bit"}
 PYANNOTE_PIPELINE = "pyannote/speaker-diarization-community-1"
+_PIPELINE_FILES = ("config.yaml", "segmentation/pytorch_model.bin", "embedding/pytorch_model.bin",
+                   "plda/plda.npz", "plda/xvec_transform.npz")
 
 INSTALL = ('uv tool install --reinstall --python 3.12 "media-transcribe[qwen-cuda] @ '
            'git+https://github.com/ZONGHAOLISOTA/media-transcribe"')
+
+QWEN_ASR_VERSION = "0.0.6"  # as pinned in pyproject.toml
 
 SAMPLE_RATE = 16000
 CHUNK_SEC = 30            # cuts move up to 5 s to a quiet point
@@ -127,7 +132,31 @@ def _transcribe_chunks(model, waves: list, **options) -> tuple[list, list[bool]]
         results = model.transcribe([(w, SAMPLE_RATE) for w in waves], **options)
     finally:
         model._infer_asr = infer
+    if not len(waves) == len(raw) == len(results):  # pairing them up would drop audio
+        raise RuntimeError(f"qwen-asr returned {len(results)} results and {len(raw)} raw outputs "
+                           f"for {len(waves)} chunks — is qwen-asr {QWEN_ASR_VERSION} installed?")
     return results, [is_loop(r, len(w) / SAMPLE_RATE) for r, w in zip(raw, waves)]
+
+
+def _retry(model, chunk, start: float, ask: dict) -> tuple[list, list[tuple[float, float]]]:
+    """Transcribe a looping chunk again in smaller pieces.
+
+    Returns ``(start, result)`` parts and the time ranges that are still in doubt:
+    pieces that loop again or come back empty, neighbours merged.
+    """
+    from qwen_asr.inference.utils import split_audio_into_chunks
+
+    pieces = split_audio_into_chunks(chunk, SAMPLE_RATE, RETRY_SEC, search_expand_sec=2.0)
+    results, looped = _transcribe_chunks(model, [p for p, _ in pieces], **ask)
+    parts, doubtful = [], []
+    for (piece, offset), result, loop in zip(pieces, results, looped):
+        a, b = start + offset, start + offset + len(piece) / SAMPLE_RATE
+        parts.append((a, result))
+        if loop or not result.text.strip():
+            if doubtful and doubtful[-1][1] == a:
+                a = doubtful.pop()[0]
+            doubtful.append((a, b))
+    return parts, doubtful
 
 
 def assign_speakers(words: list[dict], turns: list[tuple[float, float, str]]) -> None:
@@ -195,7 +224,7 @@ class QwenCudaEngine(Engine):
                 **load, **(aligner if timed else {}))
         return self._asr[key]
 
-    def _recognize(self, audio, *, language: str, context: list[str] | None,
+    def _recognize(self, wav: Path, audio, *, language: str, context: list[str] | None,
                    options: Options | None, timed: bool) -> tuple[str, list[dict]]:
         """``(text, words)``; ``words`` is empty unless ``timed``."""
         from qwen_asr.inference.utils import split_audio_into_chunks
@@ -210,15 +239,14 @@ class QwenCudaEngine(Engine):
             if not loop:
                 parts.append((start, result))
                 continue
-            pieces = split_audio_into_chunks(chunk, SAMPLE_RATE, RETRY_SEC, search_expand_sec=2.0)
-            again, still = _transcribe_chunks(model, [p for p, _ in pieces], **ask)
-            for (piece, offset), result, bad in zip(pieces, again, still):
-                begin = start + offset
-                parts.append((begin, result))
-                if bad:
-                    _warn(f"words may be missing between {_clock(begin)} and "
-                          f"{_clock(begin + len(piece) / SAMPLE_RATE)} (the model kept "
-                          "repeating itself)")
+            retried, doubtful = _retry(model, chunk, start, ask)
+            if not any(r.text.strip() for _, r in retried):
+                # Nothing at all this time: keep what was heard before the loop.
+                retried, doubtful = [(start, result)], [(start, start + len(chunk) / SAMPLE_RATE)]
+            parts += retried
+            for a, b in doubtful:
+                _warn(f"{wav.stem}: words may be missing between {_clock(a)} and {_clock(b)} "
+                      "(the model got stuck repeating itself)")
         words = [
             {"text": item.text, "start": start + item.start_time, "end": start + item.end_time}
             for start, result in parts for item in (result.time_stamps or ())
@@ -229,7 +257,7 @@ class QwenCudaEngine(Engine):
         self, wav: Path, *, language: str, context: list[str] | None,
         options: Options | None = None,
     ) -> str:
-        text, _ = self._recognize(_read(wav), language=language, context=context,
+        text, _ = self._recognize(wav, _read(wav), language=language, context=context,
                                   options=options, timed=False)
         if not text:
             raise RuntimeError(f"no speech recognised in {wav.name}")
@@ -239,7 +267,7 @@ class QwenCudaEngine(Engine):
         self, wav: Path, *, language: str, context: list[str] | None, options: Options
     ) -> list[Segment]:
         audio = _read(wav)
-        text, words = self._recognize(audio, language=language, context=context,
+        text, words = self._recognize(wav, audio, language=language, context=context,
                                       options=options, timed=True)
         if not text:
             raise RuntimeError(f"no speech recognised in {wav.name}")
@@ -250,7 +278,8 @@ class QwenCudaEngine(Engine):
         if options.diarize:
             turns = self._diarize(audio, options)
             for a, b in unheard_speech(words, turns, len(audio) / SAMPLE_RATE):
-                _warn(f"no words between {_clock(a)} and {_clock(b)}, but someone is speaking there")
+                _warn(f"{wav.stem}: no words between {_clock(a)} and {_clock(b)}, but someone is "
+                      "speaking there")
             assign_speakers(words, turns)
         return build_segments(text, words)
 
@@ -323,10 +352,24 @@ def _import_check(module: str, level: str) -> Check:
     return Check("ok", module, "import works")
 
 
+def _has_weights(snap: Path) -> bool:
+    """A cached Qwen model with its config and all weight files (an interrupted download lacks some)."""
+    index = snap / "model.safetensors.index.json"
+    if index.is_file():
+        weights = set(json.loads(index.read_text(encoding="utf-8"))["weight_map"].values())
+    else:
+        weights = {"model.safetensors"}
+    return all((snap / name).is_file() for name in ("config.json", *weights))
+
+
 def _cached_check(repo: str, label: str, when: str) -> Check:
-    if hf_cache.snapshot(repo):
-        return Check("ok", label, f"{repo} (downloaded)")
-    return Check("warn", label, f"{repo} not downloaded yet — {when} downloads it")
+    snap = hf_cache.snapshot(repo)
+    if snap is None:
+        return Check("warn", label, f"{repo} not downloaded yet — {when} downloads it")
+    # Other repos may lay out their files differently, so only Qwen's are checked.
+    if repo in (*MODEL_ALIASES.values(), ALIGNER_MODEL) and not _has_weights(snap):
+        return Check("warn", label, f"{repo} is only partly downloaded — {when} completes it")
+    return Check("ok", label, f"{repo} (downloaded)")
 
 
 def _model_check(model: str | None) -> Check:
@@ -353,9 +396,10 @@ def _pipeline_id() -> str:
 
 
 def _cached_pipeline(repo_id: str) -> Path | None:
-    """A cached snapshot that can load (an interrupted download has no config)."""
+    """A cached snapshot that can load: an interrupted download lacks some of the files."""
     snap = hf_cache.snapshot(repo_id)
-    return snap if snap is not None and (snap / "config.yaml").is_file() else None
+    needed = _PIPELINE_FILES if repo_id == PYANNOTE_PIPELINE else ("config.yaml",)
+    return snap if snap is not None and all((snap / f).is_file() for f in needed) else None
 
 
 def _pipeline_source() -> str:

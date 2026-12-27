@@ -118,8 +118,53 @@ def test_only_the_looping_chunk_is_retried_and_order_is_kept(monkeypatch):
 
 def test_speech_that_stays_lost_is_reported(monkeypatch, capsys):
     _plain(_engine(monkeypatch, _FakeModel(limit=1), seconds=65))
-    err = capsys.readouterr().err
-    assert "between 00:00:00 and 00:00:10" in err and "between 00:01:00 and 00:01:05" in err
+    warnings = capsys.readouterr().err.splitlines()
+    assert len(warnings) == 3                                        # one per chunk, not per piece
+    assert warnings[0].startswith("warning: a: words may be missing between 00:00:00 and 00:00:30")
+    assert "between 00:01:00 and 00:01:05" in warnings[2]
+
+
+class _ScriptedModel(_FakeModel):
+    """Returns the given raw outputs, one list per call."""
+
+    def __init__(self, *outputs):
+        super().__init__()
+        self.outputs = list(outputs)
+
+    def _infer_asr(self, waves):
+        return self.outputs.pop(0)
+
+    def transcribe(self, audio, **asked):
+        raw = self._infer_asr([w for w, _ in audio])
+        clean = sys.modules["qwen_asr.inference.utils"].detect_and_fix_repetitions
+        return [SimpleNamespace(text=clean(r), time_stamps=None) for r in raw]
+
+
+def test_text_before_a_loop_survives_a_retry_that_hears_nothing(monkeypatch, capsys):
+    model = _ScriptedModel(["A proper intro." + LOOP, "The end."], ["", "", ""])
+    text = _plain(_engine(monkeypatch, model, seconds=45))
+    assert text.startswith("A proper intro.") and text.endswith("The end.")
+    assert "between 00:00:00 and 00:00:30" in capsys.readouterr().err
+
+
+def test_a_retry_that_is_partly_empty_is_reported(monkeypatch, capsys):
+    model = _ScriptedModel(["Intro." + LOOP, "The end."], ["", "", "Middle part."])
+    assert _plain(_engine(monkeypatch, model, seconds=45)) == "Middle part. The end."
+    assert "between 00:00:00 and 00:00:20" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("outputs,results", [(0, 1), (2, 1), (1, 2)])
+def test_a_changed_qwen_asr_fails_loudly(monkeypatch, outputs, results):
+    # If it stops calling the wrapped method, or splits audio itself, pairing would drop audio.
+    model = _FakeModel()
+
+    def transcribe(audio, **asked):
+        if outputs:
+            model._infer_asr([b"x"] * outputs)
+        return [SimpleNamespace(text="text", time_stamps=None)] * results
+    monkeypatch.setattr(model, "transcribe", transcribe)
+    with pytest.raises(RuntimeError, match="is qwen-asr 0.0.6 installed"):
+        _plain(_engine(monkeypatch, model, seconds=5))
 
 
 def test_the_wrapped_method_is_restored_after_an_error(monkeypatch):
@@ -169,15 +214,12 @@ def test_diarized_runs_report_speech_without_words(monkeypatch, capsys):
     segments = engine.transcribe_segments(Path("a.wav"), language="zh", context=None,
                                           options=Options(diarize=True))
     assert [s.speaker for s in segments] == ["A"]
-    assert "no words between 00:00:02 and 00:00:28" in capsys.readouterr().err
+    assert "a: no words between 00:00:02 and 00:00:28" in capsys.readouterr().err
 
 
 def test_empty_result_is_an_error(monkeypatch):
-    model = _FakeModel()
-    monkeypatch.setattr(model, "transcribe",
-                        lambda audio, **asked: [SimpleNamespace(text=" ", time_stamps=None)])
     with pytest.raises(RuntimeError, match="no speech recognised in a.wav"):
-        _plain(_engine(monkeypatch, model, seconds=5))
+        _plain(_engine(monkeypatch, _ScriptedModel([" "]), seconds=5))
 
 
 def test_missing_packages_come_with_the_install_command(monkeypatch):
@@ -220,25 +262,52 @@ def hub(monkeypatch, tmp_path):
     return tmp_path
 
 
-def _cache_pipeline(hub: Path) -> Path:
-    base = hub / ("models--" + qwen_cuda.PYANNOTE_PIPELINE.replace("/", "--"))
+def _cache(hub: Path, repo: str, *files: str) -> Path:
+    base = hub / ("models--" + repo.replace("/", "--"))
     snap = base / "snapshots" / "abc"
-    snap.mkdir(parents=True)
-    (snap / "config.yaml").write_text("x", encoding="utf-8")
-    (base / "refs").mkdir()
+    snap.mkdir(parents=True, exist_ok=True)
+    for name in files:
+        (snap / name).parent.mkdir(parents=True, exist_ok=True)
+        (snap / name).write_text("x", encoding="utf-8")
+    (base / "refs").mkdir(exist_ok=True)
     (base / "refs" / "main").write_text("abc", encoding="utf-8")
     return snap
 
 
+def test_partly_downloaded_models_are_not_reported_as_ready(hub):
+    big, small = "Qwen/Qwen3-ASR-1.7B", "Qwen/Qwen3-ASR-0.6B"
+
+    def status(name):
+        check = qwen_cuda._model_check(name)
+        return check.status, "partly" in check.detail
+    assert status("0.6b") == ("warn", False)                         # nothing there
+    _cache(hub, small)
+    assert status("0.6b") == ("warn", True)                          # an empty folder
+    _cache(hub, small, "config.json", "model.safetensors")
+    assert status("0.6b") == ("ok", False)
+    snap = _cache(hub, big, "config.json", "one.safetensors")
+    (snap / "model.safetensors.index.json").write_text(
+        '{"weight_map": {"a": "one.safetensors", "b": "two.safetensors"}}', encoding="utf-8")
+    assert status("1.7b") == ("warn", True)                          # the second shard is missing
+    _cache(hub, big, "two.safetensors")
+    assert status("1.7b") == ("ok", False)
+    _cache(hub, "someone/other-layout")
+    assert status("someone/other-layout") == ("ok", False)           # not ours to judge
+
+
 def test_cached_pipeline_is_used_without_a_token(hub, monkeypatch):
-    assert qwen_cuda._pipeline_source() == qwen_cuda.PYANNOTE_PIPELINE
+    repo = qwen_cuda.PYANNOTE_PIPELINE
+    assert qwen_cuda._pipeline_source() == repo
     assert qwen_cuda._diarization_check(True).status == "fail"
     assert qwen_cuda._diarization_check(False).status == "warn"
-    snap = _cache_pipeline(hub)
+    _cache(hub, repo, "config.yaml", "segmentation/pytorch_model.bin")   # interrupted download
+    assert qwen_cuda._pipeline_source() == repo
+    assert qwen_cuda._diarization_check(True).status == "fail"
+    snap = _cache(hub, repo, *qwen_cuda._PIPELINE_FILES)
     assert qwen_cuda._pipeline_source() == str(snap)
     assert qwen_cuda._diarization_check(True).status == "ok"
     monkeypatch.setenv("HF_TOKEN", "hf_abc")
-    assert qwen_cuda._pipeline_source() == qwen_cuda.PYANNOTE_PIPELINE
+    assert qwen_cuda._pipeline_source() == repo
 
 
 @pytest.mark.parametrize("answer,status", [("ok", "ok"), ("denied", "fail"), ("error", "fail")])

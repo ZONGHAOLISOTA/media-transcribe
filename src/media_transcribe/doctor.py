@@ -8,7 +8,7 @@ import sys
 from typing import Callable
 
 from . import __version__
-from .engines.base import Check, Options, get_engine, load_errors
+from .engines.base import Check, Options, get_engine, plugin_problems
 from .media import ffmpeg_install_command
 from .redact import redact
 from .render import TIMED_FORMATS, required_features
@@ -26,12 +26,13 @@ def collect(engine_name: str, options: Options, *, language: str | None = None,
     checks.append(Check("ok", "ffmpeg", ffmpeg) if ffmpeg else
                   Check("fail", "ffmpeg", "not found on PATH — install it, e.g.: "
                         + ffmpeg_install_command()))
-    checks += [Check("warn", f"engine {name}", f"could not be loaded: {error}")
-               for name, error in load_errors().items() if name != engine_name]
+    problems = plugin_problems()
     try:
         engine = get_engine(engine_name)
     except KeyError as e:
-        return checks + [Check("fail", "engine", str(e).strip("'\""))]
+        problems.pop(engine_name, None)  # already part of the message
+        return checks + _problem_checks(problems) + [Check("fail", "engine", e.args[0])]
+    checks += _problem_checks(problems)
     timed = options.timestamps or options.diarize or fmt in TIMED_FORMATS  # engine context
     missing = required_features(options, fmt) - set(getattr(engine, "features", ()))
     if missing:
@@ -49,6 +50,10 @@ def collect(engine_name: str, options: Options, *, language: str | None = None,
         checks.append(Check("fail", f"engine {engine_name}",
                             f"doctor check crashed: {redact(str(e))}"))
     return checks
+
+
+def _problem_checks(problems: dict[str, str]) -> list[Check]:
+    return [Check("warn", f"engine {name}", problem) for name, problem in problems.items()]
 
 
 def run(engine_name: str, options: Options, log: Callable[[str], None] = print, *,

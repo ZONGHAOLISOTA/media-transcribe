@@ -3,11 +3,12 @@ import subprocess
 import sys
 import urllib.error
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from media_transcribe import engines
-from media_transcribe.engines import base, hf_cache, qwen_mlx
+from media_transcribe import doctor, engines
+from media_transcribe.engines import base, hf_cache, qwen_cuda, qwen_mlx
 from media_transcribe.engines.base import (
     Engine, Options, available_engines, default_engine, get_engine, register,
 )
@@ -52,12 +53,30 @@ def test_a_plugin_that_fails_to_load_says_why(monkeypatch):
 
         def load(self):
             raise ImportError("no module x, token hf_SECRETSECRET")
-    monkeypatch.setattr(base, "_LOAD_ERRORS", {})
+    monkeypatch.setattr(base, "_PLUGIN_PROBLEMS", {})
     monkeypatch.setattr("importlib.metadata.entry_points", lambda group: [_Broken()])
     engines._load_entry_points()                                    # must not raise
     with pytest.raises(KeyError, match="could not be loaded: ImportError: no module x") as e:
         get_engine("broken-plugin")
     assert "SECRET" not in str(e.value)
+
+
+@pytest.mark.parametrize("entry_point", ["qwen-cuda", "another-name"])
+def test_a_plugin_cannot_replace_a_builtin_engine(monkeypatch, entry_point):
+    # e.g. a package from before the engine was built in, still installed after an upgrade
+    class _Old(_FakeEngine):
+        name = "qwen-cuda"
+
+    loaded = []
+    plugin = SimpleNamespace(name=entry_point, load=lambda: loaded.append(1) or _Old,
+                             dist=SimpleNamespace(name="old-package"))
+    monkeypatch.setattr(base, "_PLUGIN_PROBLEMS", {})
+    monkeypatch.setattr("importlib.metadata.entry_points", lambda group: [plugin])
+    engines._load_entry_points()
+    assert isinstance(get_engine("qwen-cuda"), qwen_cuda.QwenCudaEngine)
+    assert bool(loaded) is (entry_point != "qwen-cuda")             # its code does not even run
+    warning = [c for c in doctor.collect("qwen-cuda", Options()) if "old-package" in c.detail]
+    assert [(c.status, c.label) for c in warning] == [("warn", "engine qwen-cuda")]
 
 
 @pytest.mark.parametrize("platform,hint", [

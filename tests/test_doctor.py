@@ -79,7 +79,8 @@ def test_missing_ffmpeg_fails_with_a_fix(monkeypatch, platform, command):
 
 
 def test_engines_that_did_not_load_are_listed(monkeypatch):
-    monkeypatch.setattr(base, "_LOAD_ERRORS", {"broken-engine": "ImportError: no module x"})
+    monkeypatch.setattr(base, "_PLUGIN_PROBLEMS",
+                        {"broken-engine": "could not be loaded: ImportError: no module x"})
     monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/bin/{name}")
     warning = Check("warn", "engine broken-engine", "could not be loaded: ImportError: no module x")
     assert warning in doctor.collect("doctor-ok", Options())
