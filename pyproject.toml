@@ -30,6 +30,12 @@ media-transcribe = "media_transcribe.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+# NVIDIA GPUs: the qwen-cuda engine. See docs/INSTALL_QWEN_CUDA.md.
+qwen-cuda = [
+    "qwen-asr==0.0.6",       # pinned: the engine wraps one of its private methods
+    "pyannote.audio>=4.0",
+    "torch>=2.8",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/media_transcribe"]

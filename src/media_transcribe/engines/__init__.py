@@ -14,7 +14,7 @@ __all__ = ["Engine", "register", "get_engine", "available_engines"]
 
 def _load_builtins() -> None:
     # Importing the module runs its module-level ``register(...)`` call.
-    from . import qwen_mlx  # noqa: F401
+    from . import qwen_cuda, qwen_mlx  # noqa: F401
 
 
 def _load_entry_points() -> None:
