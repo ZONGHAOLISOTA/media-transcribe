@@ -28,11 +28,12 @@ plus a **thin Claude Code plugin** that drives the CLI. Two layers, hard boundar
 | `src/media_transcribe/redact.py` | masks access tokens in error text |
 | `src/media_transcribe/datatypes.py` | `Segment`, `Options`, `Check` (re-exported by `engines.base`) |
 | `src/media_transcribe/engines/base.py` | `Engine` interface (+ optional `features`), `Segment`, `Options`, `Check`, registry |
-| `src/media_transcribe/engines/qwen_mlx.py` | the built-in engine: `mlx-qwen3-asr --stdout-only`, or `--output-format json` for timed runs |
+| `src/media_transcribe/engines/qwen_mlx.py` | built-in engine for Apple Silicon: `mlx-qwen3-asr --stdout-only`, or `--output-format json` for timed runs |
+| `src/media_transcribe/engines/qwen_cuda.py` | built-in engine for NVIDIA GPUs: `qwen-asr` + pyannote in-process; needs the `qwen-cuda` extra |
 | `src/media_transcribe/engines/hf_cache.py` | Hugging Face cache / token helpers (stdlib only) |
-| `src/media_transcribe/engines/__init__.py` | registers built-ins + discovers entry-point engines |
+| `src/media_transcribe/engines/__init__.py` | registers built-ins + discovers entry-point engines (which cannot replace a built-in) |
 | `plugins/claude-code/` | the thin Claude Code adapter (a `transcribe` skill + command) |
-| `tests/` | unit tests; use a `FakeEngine`, so no model / Apple Silicon needed |
+| `tests/` | unit tests; use fakes, so no model, GPU, torch or Apple Silicon needed |
 
 ## Run & test
 
@@ -55,7 +56,7 @@ media-transcribe ./media --lang zh --dry-run  # preview a run without transcribi
 8. **Python 3.10+**, but keep modules import-safe on 3.9 (no runtime `X | Y` unions; guard `entry_points(group=…)`).
 9. Bad config / missing files / invalid options print a concise error and exit `2` — never a raw traceback.
 10. **Optional engine features are opt-in.** An option the engine doesn't list in `features` is rejected (exit 2); `options` reaches `transcribe` only when one was requested, so v0.1 engines keep working.
-11. **Transcripts never lose text.** `segments.build_segments` partitions the transcript among the words; `clean` only drops a tail sentence that is pure context-prompt echo (every word a context term, in the context's order). Keep both properties (there are tests).
+11. **Transcripts never lose text.** `segments.build_segments` partitions the transcript among the words; `clean` only drops a tail sentence that is pure context-prompt echo (every word a context term, in the context's order). An engine that may have missed speech says so on stderr with the time range. Keep these properties (there are tests).
 12. **Secrets stay out of output.** Error text from engines passes through `redact.redact` before it reaches the terminal or `run.json`.
 
 ## Add an engine

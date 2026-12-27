@@ -240,6 +240,21 @@ def test_needs_a_usable_gpu(monkeypatch, cuda, ok):
     assert qwen_cuda.QwenCudaEngine().is_available()[0] is ok
 
 
+@pytest.mark.parametrize("free_gb,model,status,hint", [
+    (80, None, "ok", False), (9, None, "warn", True), (9, "0.6B", "ok", False),
+    (5, "0.6b", "warn", False),
+])
+def test_gpu_memory_check_depends_on_the_model(monkeypatch, free_gb, model, status, hint):
+    torch = ModuleType("torch")
+    torch.__version__ = "2"
+    torch.cuda = SimpleNamespace(mem_get_info=lambda d: (free_gb * 1e9, 96e9),
+                                 get_device_name=lambda d: "GPU")
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.delenv("MEDIA_TRANSCRIBE_DEVICE", raising=False)
+    check = qwen_cuda._gpu_check(model)
+    assert (check.status, "--model 0.6b" in check.detail) == (status, hint)
+
+
 def test_model_check(monkeypatch, tmp_path):
     monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
     assert qwen_cuda._model_check(None).status == "warn"                      # not downloaded

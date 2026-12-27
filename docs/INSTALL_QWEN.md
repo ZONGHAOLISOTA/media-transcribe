@@ -1,11 +1,11 @@
 # Installing the Qwen MLX engine
 
-`media-transcribe`'s default engine, `qwen-mlx`, wraps the **`mlx-qwen3-asr`** CLI —
+On a Mac, `media-transcribe`'s default engine is `qwen-mlx`. It wraps the **`mlx-qwen3-asr`** CLI —
 Qwen3-ASR running on Apple Silicon via Apple's MLX framework.
 
-> **Requires an Apple Silicon Mac (M-series).** MLX is Apple-Silicon-only. On other
-> platforms use a different engine (planned — see
-> [ENGINE_DEVELOPMENT.md](ENGINE_DEVELOPMENT.md)).
+> **Requires an Apple Silicon Mac (M-series).** For an NVIDIA GPU, see
+> [INSTALL_QWEN_CUDA.md](INSTALL_QWEN_CUDA.md); for anything else,
+> [add an engine](ENGINE_DEVELOPMENT.md).
 
 ## 1. Prerequisites
 

@@ -315,7 +315,7 @@ class QwenCudaEngine(Engine):
         ok, reason = self.is_available()
         if not ok:
             return [Check("fail", f"engine {self.name}", reason)]
-        checks = [_gpu_check(), _import_check("qwen_asr", "fail"),
+        checks = [_gpu_check(options.model), _import_check("qwen_asr", "fail"),
                   _import_check("pyannote.audio", "fail" if options.diarize else "warn")]
         if language and upstream_language(language) not in LANGUAGES.values():
             checks.append(Check("fail", "language", f"{language!r} is not supported — use one of: "
@@ -327,7 +327,7 @@ class QwenCudaEngine(Engine):
         return checks
 
 
-def _gpu_check() -> Check:
+def _gpu_check(model: str | None) -> Check:
     import torch
 
     if not device().startswith("cuda"):
@@ -336,8 +336,11 @@ def _gpu_check() -> Check:
     free, total = torch.cuda.mem_get_info(device())
     detail = (f"{torch.cuda.get_device_name(device())}, {free / 1e9:.0f} of {total / 1e9:.0f} GB "
               f"free (torch {torch.__version__})")
-    if free < 8e9:
-        return Check("warn", "GPU", f"{detail} — little memory left; --model 0.6b needs less")
+    # Measured on a 10-minute meeting with --diarize: 9.8 GB with 1.7B, 7.2 GB with 0.6B.
+    small = (model or "").lower() in ("0.6b", MODEL_ALIASES["0.6b"].lower())
+    if free < (7.5e9 if small else 10e9):
+        return Check("warn", "GPU", f"{detail} — may be too little"
+                     + ("" if small else "; --model 0.6b needs less"))
     return Check("ok", "GPU", detail)
 
 
