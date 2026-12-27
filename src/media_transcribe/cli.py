@@ -9,7 +9,7 @@ from pathlib import Path
 
 from . import __version__
 from .config import load_config
-from .engines.base import Options, available_engines, get_engine
+from .engines.base import Options, available_engines, default_engine, get_engine
 from .media import is_media
 from .redact import redact
 from .render import FORMATS, required_features
@@ -47,6 +47,12 @@ def _resolve_context(context_file: str | None, context_inline: str | None) -> li
     return out
 
 
+def _model_help() -> str:
+    """Model names of this platform's engine; other engines may take different ones."""
+    names = get_engine(default_engine()).model_help or "a name the engine knows"
+    return f"{names}, or a Hugging Face model id / local path".replace("%", "%%")
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="media-transcribe",
@@ -63,16 +69,14 @@ def build_parser() -> argparse.ArgumentParser:
                      help="spoken language: zh, en, ja, ko, ... (default: zh; "
                           "Chinese mixed with English: zh)")
     rec.add_argument("--model", default=None, metavar="MODEL",
-                     help="0.6b (default, fast), 1.7b (more accurate, ~2x slower), "
-                          "0.6b-8bit, 1.7b-8bit, 0.6b-4bit, 1.7b-4bit, "
-                          "or a Hugging Face model id / local path")
+                     help=_model_help())
     rec.add_argument("--context", dest="context", default=None, metavar='"TERMS"',
                      help="names / jargon to recognise, space-separated")
     rec.add_argument("--context-file", dest="context_file", default=None, metavar="FILE",
                      help="read such terms from a file (merged with --context)")
     rec.add_argument("--engine", default=None, metavar="NAME",
-                     help=f"ASR engine (default: qwen-mlx; available: "
-                          f"{', '.join(available_engines()) or 'none'})")
+                     help=f"ASR engine (default on this machine: {default_engine()}; "
+                          f"available: {', '.join(available_engines())})")
 
     spk = p.add_argument_group("speakers (interviews, meetings)")
     spk.add_argument("--diarize", action=argparse.BooleanOptionalAction, default=None,
@@ -195,7 +199,9 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: bad config: {e}", file=sys.stderr)
         return 2
 
-    engine_name = args.engine or cfg["engine"]
+    engine_name = _pick(args.engine, cfg["engine"])       # `engine: null` -> this platform's
+    if engine_name is None:
+        engine_name = default_engine()
     language = args.language or cfg["language"] or "zh"   # `language: null` -> default
     try:
         for name, value in (("engine", engine_name), ("language", language)):

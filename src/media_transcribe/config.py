@@ -9,9 +9,9 @@ from __future__ import annotations
 from pathlib import Path
 
 DEFAULTS: dict = {
-    "engine": "qwen-mlx",
+    "engine": None,       # None -> the built-in engine for this platform
     "language": "zh",
-    "model": None,        # None -> the engine's default (qwen-mlx: Qwen3-ASR-0.6B)
+    "model": None,        # None -> the engine's default
     "context_file": None,
     "context": "",
     "diarize": False,

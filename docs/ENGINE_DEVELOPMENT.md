@@ -61,6 +61,8 @@ class MyEngine(Engine):
 - If your backend returns word timings plus a punctuated transcript (as forced aligners
   do), `media_transcribe.segments.build_segments(text, words)` turns them into
   punctuated, speaker-smoothed sentences — see `engines/qwen_mlx.py`.
+- Set `model_help` to the names your `--model` accepts (`"small (default), large"`). `--help`
+  shows it when yours is the platform's default engine.
 - Speaker ids are internal; the core numbers speakers by first appearance and renders
   `说话人 1：` / `Speaker 1: `.
 
@@ -105,5 +107,9 @@ package is all it takes — **zero** changes to this repo.
   with the next file.
 - Cleaning (consecutive-duplicate collapse, context-echo strip) is done by the core in
   `clean.py`, and output formats by `render.py`; just return the raw text or segments.
-- A broken third-party engine is caught during discovery and skipped — it won't crash
-  the tool, it simply won't appear in `--engine` choices.
+- A broken third-party engine is caught during discovery: it won't crash the tool, and both
+  `--doctor` and `--engine <name>` say why it could not be loaded.
+- A package cannot replace a built-in engine. If it uses the same name it is ignored, and
+  `--doctor` says so.
+- Never let text disappear quietly. If your backend may drop speech, detect it and print a
+  `warning:` with the file and the time range on stderr, as `engines/qwen_cuda.py` does.

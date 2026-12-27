@@ -6,7 +6,7 @@ import pytest
 
 from media_transcribe import doctor
 from media_transcribe.cli import main
-from media_transcribe.engines import hf_cache, qwen_mlx
+from media_transcribe.engines import base, hf_cache, qwen_mlx
 from media_transcribe.engines.base import Check, Engine, Options, register
 
 # `mlx-qwen3-asr --doctor` output captured from 0.4.4 (paths shortened).
@@ -67,11 +67,26 @@ def test_all_ok_exits_0(monkeypatch):
     assert any(line.startswith("[OK]") and "ffmpeg" in line for line in lines)
 
 
-def test_missing_ffmpeg_fails_with_a_fix(monkeypatch):
+@pytest.mark.parametrize("platform,command", [
+    ("darwin", "brew install ffmpeg"), ("linux", "sudo apt install ffmpeg"),
+])
+def test_missing_ffmpeg_fails_with_a_fix(monkeypatch, platform, command):
+    monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(doctor.shutil, "which", lambda name: None)
     lines = []
     assert doctor.run("doctor-ok", Options(), log=lines.append) == 2
-    assert any("[FAIL]" in line and "brew install ffmpeg" in line for line in lines)
+    assert any("[FAIL]" in line and command in line for line in lines)
+
+
+def test_engines_that_did_not_load_are_listed(monkeypatch):
+    monkeypatch.setattr(base, "_PLUGIN_PROBLEMS",
+                        {"broken-engine": "could not be loaded: ImportError: no module x"})
+    monkeypatch.setattr(doctor.shutil, "which", lambda name: f"/bin/{name}")
+    warning = Check("warn", "engine broken-engine", "could not be loaded: ImportError: no module x")
+    assert warning in doctor.collect("doctor-ok", Options())
+    chosen = doctor.collect("broken-engine", Options())             # asked for: a failure, once
+    assert chosen[-1].status == "fail" and "no module x" in chosen[-1].detail
+    assert warning not in chosen
 
 
 def test_unknown_or_crashing_engine_is_reported(monkeypatch):

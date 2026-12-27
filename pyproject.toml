@@ -4,13 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "media-transcribe"
-version = "0.2.0"
-description = "AI-native, engine-pluggable media-to-text CLI (Qwen MLX + pluggable backends)."
+version = "0.3.0"
+description = "AI-native, engine-pluggable media-to-text CLI (Qwen3-ASR on Apple Silicon and NVIDIA GPUs)."
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 authors = [{ name = "Zonghao Li", email = "lzonghao@umich.edu" }]
-keywords = ["transcription", "asr", "speech-to-text", "qwen", "mlx", "ffmpeg", "whisper"]
+keywords = ["transcription", "asr", "speech-to-text", "qwen", "mlx", "cuda", "ffmpeg", "whisper"]
 classifiers = [
     "Programming Language :: Python :: 3",
     "License :: OSI Approved :: MIT License",
@@ -30,6 +30,13 @@ media-transcribe = "media_transcribe.cli:main"
 
 [project.optional-dependencies]
 dev = ["pytest>=7"]
+# NVIDIA GPUs: the qwen-cuda engine. See docs/INSTALL_QWEN_CUDA.md.
+qwen-cuda = [
+    "qwen-asr==0.0.6",       # pinned: the engine wraps one of its private methods
+    "pyannote.audio>=4.0",
+    "torch>=2.8",
+    "soundfile>=0.12",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/media_transcribe"]

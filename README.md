@@ -27,12 +27,19 @@ uv tool install git+https://github.com/ZONGHAOLISOTA/media-transcribe
 # or from a clone: pip install -e .
 ```
 
-Requires `ffmpeg` on PATH (`brew install ffmpeg`).
+Requires `ffmpeg` on PATH (`brew install ffmpeg` or `sudo apt install ffmpeg`).
 
 ### 2. An ASR engine
 
-One fully-working engine ships today, **Qwen MLX** (Apple Silicon). See
-[docs/INSTALL_QWEN.md](docs/INSTALL_QWEN.md).
+Both run Qwen3-ASR on your own machine, and the right one is picked automatically:
+
+- **Apple Silicon Mac** — `qwen-mlx`, a separate tool:
+  `uv tool install --python 3.12 "mlx-qwen3-asr[diarize]"`. See
+  [docs/INSTALL_QWEN.md](docs/INSTALL_QWEN.md).
+- **Linux with an NVIDIA GPU** — `qwen-cuda`, an extra of the CLI. Use this command instead
+  of the one in step 1:
+  `uv tool install --python 3.12 "media-transcribe[qwen-cuda] @ git+https://github.com/ZONGHAOLISOTA/media-transcribe"`.
+  See [docs/INSTALL_QWEN_CUDA.md](docs/INSTALL_QWEN_CUDA.md).
 
 ### 3. Check the setup
 
@@ -69,10 +76,10 @@ directory, not the input folder.
 | Option | What it does | Default |
 | --- | --- | --- |
 | `--lang LANG` | spoken language (`zh`, `en`, `ja`, `ko`, …); Chinese mixed with English → `zh` | `zh` |
-| `--model MODEL` | `0.6b`, `1.7b` (more accurate, ~2× slower), `0.6b-8bit`, `1.7b-8bit`, `0.6b-4bit`, `1.7b-4bit`, or a Hugging Face id / local path | `0.6b` |
+| `--model MODEL` | `0.6b`, `1.7b` (more accurate, slower), or a Hugging Face id / local path; on a Mac also `0.6b-8bit`, `1.7b-8bit`, `0.6b-4bit`, `1.7b-4bit` | `0.6b` on a Mac, `1.7b` on NVIDIA |
 | `--context "TERMS"` / `--context-file FILE` | names and jargon to bias recognition (merged, de-duplicated) | none |
 | `--diarize` / `--no-diarize` | label speakers: `说话人 1：…` for Chinese, `Speaker 1: …` otherwise | off |
-| `--num-speakers N` | exact speaker count — only if you are sure; a wrong count hurts | detected |
+| `--num-speakers N` | exact speaker count — only if you are sure and everyone speaks a fair amount; otherwise it hurts | detected |
 | `--min-speakers N` / `--max-speakers N` | bounds for detection | engine's (1–8) |
 | `--timestamps` | start each line with `[hh:mm:ss]` | off |
 | `--format FMT` | `txt`, `srt`, `vtt`, `json` or `tsv` (srt/vtt/tsv are always timed) | `txt` |
@@ -98,11 +105,12 @@ Speakers are told apart by voice (pyannote), numbered in order of first appearan
 anonymous — naming them ("doctor", "patient") is up to you. Expect errors at turn
 boundaries, on very short replies, and when people talk over each other; leave the
 speaker count to detection unless you are certain of it (forcing 2 when a third person
-speaks merges that person into someone else).
+speaks merges that person into someone else; counting someone who hardly speaks can split
+another person in two).
 
 One-time setup — `media-transcribe --doctor` checks each step:
 
-1. `uv tool install --reinstall --python 3.12 "mlx-qwen3-asr[diarize]"` (adds pyannote +
+1. Mac only: `uv tool install --reinstall --python 3.12 "mlx-qwen3-asr[diarize]"` (adds pyannote +
    PyTorch; use `[diarize,aligner]` for Japanese / Korean; Python 3.12 avoids an old SciPy
    build that recent macOS refuses to load).
 2. Accept the terms of
@@ -124,7 +132,8 @@ Then just ask: *"transcribe the videos in ./lessons"*.
 
 | Engine | Status | Notes |
 | --- | --- | --- |
-| `qwen-mlx` | ✅ | Qwen3-ASR via `mlx-qwen3-asr`, Apple Silicon; models, timestamps, diarization |
+| `qwen-mlx` | ✅ | Qwen3-ASR via `mlx-qwen3-asr`, Apple Silicon; models, timestamps, diarization; default on macOS |
+| `qwen-cuda` | ✅ | Qwen3-ASR via `qwen-asr`, NVIDIA GPUs; models, timestamps, diarization; default elsewhere |
 | faster-whisper / whisper.cpp / API | 🔜 | interface + docs ready |
 
 Add your own engine **without forking the core** — see
@@ -137,7 +146,9 @@ installer.
 
 ## More docs
 
-- **[docs/INSTALL_QWEN.md](docs/INSTALL_QWEN.md)** — install the Qwen MLX engine
+- **[docs/INSTALL_QWEN.md](docs/INSTALL_QWEN.md)** — install the Qwen MLX engine (Mac)
+- **[docs/INSTALL_QWEN_CUDA.md](docs/INSTALL_QWEN_CUDA.md)** — install the Qwen CUDA engine (NVIDIA)
+- **[docs/EVALUATION.md](docs/EVALUATION.md)** — how the models compare, and why these defaults
 - **[docs/ENGINE_DEVELOPMENT.md](docs/ENGINE_DEVELOPMENT.md)** — add your own ASR engine
 - **[docs/MAINTAINING.md](docs/MAINTAINING.md)** — set up, test, verify, release (for maintainers)
 - **[AGENTS.md](AGENTS.md)** — orientation for AI coding agents (Claude, Codex, …)

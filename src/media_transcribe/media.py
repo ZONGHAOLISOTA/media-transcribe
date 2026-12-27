@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 VIDEO_EXTS = {
@@ -20,10 +21,14 @@ def is_media(path: Path) -> bool:
     return path.suffix.lower() in MEDIA_EXTS
 
 
+def ffmpeg_install_command() -> str:
+    return "brew install ffmpeg" if sys.platform == "darwin" else "sudo apt install ffmpeg"
+
+
 def ensure_ffmpeg() -> None:
     if shutil.which("ffmpeg") is None:
         raise RuntimeError(
-            "ffmpeg not found on PATH. Install it (e.g. `brew install ffmpeg`)."
+            f"ffmpeg not found on PATH. Install it (e.g. `{ffmpeg_install_command()}`)."
         )
 
 

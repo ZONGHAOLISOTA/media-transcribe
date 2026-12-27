@@ -12,7 +12,7 @@ cd media-transcribe
 
 uv tool install .          # installs the `media-transcribe` command on your PATH
 brew install ffmpeg        # required for audio extraction (if not already installed)
-# ASR engine (Qwen MLX, Apple Silicon): see docs/INSTALL_QWEN.md
+# ASR engine: docs/INSTALL_QWEN.md (Mac) or docs/INSTALL_QWEN_CUDA.md (NVIDIA)
 ```
 
 ## Run the tests (fast "did anything break?" check)
@@ -94,5 +94,7 @@ This project is built collaboratively with AI. The most useful feedback is concr
 
 - **v0.2.0** — model choice (`--model`), speaker labels (`--diarize`), timestamps,
   subtitle/JSON/TSV output, `--doctor`, grouped `--help` with examples.
-- **Next** — a cross-platform fallback engine (e.g. faster-whisper) so users who aren't
-  on Apple Silicon work out of the box.
+- **v0.3.0** — `qwen-cuda` engine for NVIDIA GPUs, default engine chosen by platform,
+  measurements behind the defaults ([EVALUATION.md](EVALUATION.md)).
+- **Next** — a fallback engine (e.g. faster-whisper) for machines with neither Apple Silicon
+  nor an NVIDIA GPU; a joint transcription + speaker model for meetings with cross-talk.

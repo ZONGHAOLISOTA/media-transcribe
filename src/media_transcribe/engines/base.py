@@ -18,6 +18,7 @@ without the ``options`` parameter keep working unchanged.
 
 from __future__ import annotations
 
+import sys
 from abc import ABC, abstractmethod
 from pathlib import Path
 
@@ -26,6 +27,7 @@ from ..datatypes import (  # noqa: F401 - re-exported as the engine-facing API
 )
 
 _REGISTRY: dict[str, "Engine"] = {}
+_PLUGIN_PROBLEMS: dict[str, str] = {}  # third-party engine -> why it is not in use
 
 
 class Engine(ABC):
@@ -33,6 +35,7 @@ class Engine(ABC):
 
     name: str = ""
     features: frozenset = frozenset()  # optional features, see module docstring
+    model_help: str = ""  # names ``--model`` accepts, for --help: "0.6b (default), 1.7b"
 
     @abstractmethod
     def is_available(self) -> tuple[bool, str]:
@@ -79,10 +82,26 @@ def register(engine: "Engine") -> None:
     _REGISTRY[engine.name] = engine
 
 
+def record_plugin_problem(name: str, problem: str) -> None:
+    _PLUGIN_PROBLEMS[name] = problem
+
+
+def plugin_problems() -> dict[str, str]:
+    """Third-party engines that are installed but not in use, and why."""
+    return dict(_PLUGIN_PROBLEMS)
+
+
+def default_engine() -> str:
+    """The built-in engine for this platform: MLX on macOS, CUDA elsewhere."""
+    return "qwen-mlx" if sys.platform == "darwin" else "qwen-cuda"
+
+
 def get_engine(name: str) -> "Engine":
     try:
         return _REGISTRY[name]
     except KeyError:
+        if name in _PLUGIN_PROBLEMS:
+            raise KeyError(f"engine {name!r} {_PLUGIN_PROBLEMS[name]}") from None
         raise KeyError(
             f"unknown engine {name!r}; available: {', '.join(available_engines()) or '(none)'}"
         ) from None

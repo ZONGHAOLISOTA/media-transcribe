@@ -1,11 +1,11 @@
 # media-transcribe configuration — all keys optional; CLI flags override these.
-engine: qwen-mlx
+engine: null                 # null -> qwen-mlx on a Mac, qwen-cuda elsewhere; or an engine name
 language: zh
-model: null                  # null -> engine default (qwen-mlx: 0.6b); e.g. 1.7b, 1.7b-8bit
+model: null                  # null -> engine default (qwen-mlx: 0.6b, qwen-cuda: 1.7b); e.g. 1.7b
 context_file: null           # optional: path to a domain-vocab file (terms, whitespace/newline-separated)
 context: ""                  # inline terms, merged with context_file
 diarize: false               # label speakers ("说话人 1：" / "Speaker 1: ")
-num_speakers: null           # exact count, only if sure; or bound detection with min/max
+num_speakers: null           # exact count, only if sure and all speak a fair amount; or use min/max
 min_speakers: null
 max_speakers: null
 timestamps: false            # start lines with [hh:mm:ss]
