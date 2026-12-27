@@ -1,3 +1,5 @@
+import sys
+
 import pytest
 
 from media_transcribe.cli import _build_options, build_parser, main
@@ -53,6 +55,28 @@ def test_help_is_grouped_with_examples():
     for heading in ("recognition:", "speakers (interviews, meetings):", "output:",
                     "setup and other:", "examples:"):
         assert heading in text
+
+
+@pytest.mark.parametrize("platform,engine,models", [
+    ("darwin", "qwen-mlx", "0.6b (default, fast)"), ("linux", "qwen-cuda", "1.7b (default)"),
+])
+def test_help_describes_this_platforms_engine(monkeypatch, platform, engine, models):
+    monkeypatch.setattr(sys, "platform", platform)
+    text = " ".join(build_parser().format_help().split())
+    assert f"default on this machine: {engine}" in text and models in text
+
+
+@pytest.mark.parametrize("yaml_text,code", [
+    ("engine: null\n", 0), ("language: zh\n", 0), ("engine: ''\n", 2),
+])
+def test_config_without_an_engine_uses_the_platform_default(tmp_path, monkeypatch, capsys,
+                                                             yaml_text, code):
+    monkeypatch.setattr(sys, "platform", "linux")
+    (tmp_path / "a.mp4").write_bytes(b"x")
+    cfg = tmp_path / "c.yaml"
+    cfg.write_text(yaml_text, encoding="utf-8")
+    assert main([str(tmp_path), "--config", str(cfg), "--dry-run", "-v"]) == code
+    assert ("engine=qwen-cuda" in capsys.readouterr().err) is (code == 0)
 
 
 def test_unknown_engine_exits_2(tmp_path):

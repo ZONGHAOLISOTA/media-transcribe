@@ -163,6 +163,7 @@ def _read(wav: Path):
 class QwenCudaEngine(Engine):
     name = "qwen-cuda"
     features = frozenset({FEATURE_MODEL, FEATURE_TIMESTAMPS, FEATURE_DIARIZE})
+    model_help = "1.7b (default), 0.6b (smaller)"
 
     def __init__(self) -> None:
         self._asr: dict = {}      # (model, timed) -> loaded model, reused across a batch

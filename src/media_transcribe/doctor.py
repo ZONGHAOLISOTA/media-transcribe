@@ -8,7 +8,8 @@ import sys
 from typing import Callable
 
 from . import __version__
-from .engines.base import Check, Options, get_engine
+from .engines.base import Check, Options, get_engine, load_errors
+from .media import ffmpeg_install_command
 from .redact import redact
 from .render import TIMED_FORMATS, required_features
 
@@ -23,7 +24,10 @@ def collect(engine_name: str, options: Options, *, language: str | None = None,
     ]
     ffmpeg = shutil.which("ffmpeg")
     checks.append(Check("ok", "ffmpeg", ffmpeg) if ffmpeg else
-                  Check("fail", "ffmpeg", "not found on PATH — install it: brew install ffmpeg"))
+                  Check("fail", "ffmpeg", "not found on PATH — install it, e.g.: "
+                        + ffmpeg_install_command()))
+    checks += [Check("warn", f"engine {name}", f"could not be loaded: {error}")
+               for name, error in load_errors().items() if name != engine_name]
     try:
         engine = get_engine(engine_name)
     except KeyError as e:

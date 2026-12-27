@@ -7,9 +7,12 @@ engine modules.
 
 from __future__ import annotations
 
-from .base import Engine, available_engines, get_engine, register
+from ..redact import redact
+from .base import (
+    Engine, available_engines, default_engine, get_engine, record_load_error, register,
+)
 
-__all__ = ["Engine", "register", "get_engine", "available_engines"]
+__all__ = ["Engine", "register", "get_engine", "available_engines", "default_engine"]
 
 
 def _load_builtins() -> None:
@@ -30,8 +33,8 @@ def _load_entry_points() -> None:
         try:
             obj = ep.load()
             register(obj() if isinstance(obj, type) else obj)
-        except Exception:  # noqa: BLE001 - a broken plugin must not crash the tool
-            continue
+        except Exception as e:  # noqa: BLE001 - a broken plugin must not crash the tool
+            record_load_error(ep.name, redact(f"{type(e).__name__}: {e}"))
 
 
 _load_builtins()

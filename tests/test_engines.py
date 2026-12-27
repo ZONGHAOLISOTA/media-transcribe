@@ -1,13 +1,15 @@
 import json
 import subprocess
+import sys
 import urllib.error
 from pathlib import Path
 
 import pytest
 
-from media_transcribe.engines import hf_cache, qwen_mlx
+from media_transcribe import engines
+from media_transcribe.engines import base, hf_cache, qwen_mlx
 from media_transcribe.engines.base import (
-    Engine, Options, available_engines, get_engine, register,
+    Engine, Options, available_engines, default_engine, get_engine, register,
 )
 
 
@@ -34,6 +36,41 @@ def test_register_and_get():
 def test_unknown_engine_raises():
     with pytest.raises(KeyError):
         get_engine("does-not-exist-xyz")
+
+
+@pytest.mark.parametrize("platform,name", [
+    ("darwin", "qwen-mlx"), ("linux", "qwen-cuda"), ("win32", "qwen-cuda"),
+])
+def test_default_engine_follows_the_platform(monkeypatch, platform, name):
+    monkeypatch.setattr(base.sys, "platform", platform)
+    assert default_engine() == name and name in available_engines()
+
+
+def test_a_plugin_that_fails_to_load_says_why(monkeypatch):
+    class _Broken:
+        name = "broken-plugin"
+
+        def load(self):
+            raise ImportError("no module x, token hf_SECRETSECRET")
+    monkeypatch.setattr(base, "_LOAD_ERRORS", {})
+    monkeypatch.setattr("importlib.metadata.entry_points", lambda group: [_Broken()])
+    engines._load_entry_points()                                    # must not raise
+    with pytest.raises(KeyError, match="could not be loaded: ImportError: no module x") as e:
+        get_engine("broken-plugin")
+    assert "SECRET" not in str(e.value)
+
+
+@pytest.mark.parametrize("platform,hint", [
+    ("darwin", 'uv tool install --python 3.12 "mlx-qwen3-asr[diarize]"'),
+    ("linux", "--engine qwen-cuda"),                                # e.g. a config from a Mac
+])
+def test_missing_mlx_engine_names_the_right_fix(monkeypatch, platform, hint):
+    monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(qwen_mlx.shutil, "which", lambda name: None)
+    engine = qwen_mlx.QwenMlxEngine()
+    ok, reason = engine.is_available()
+    assert not ok and reason.startswith("mlx-qwen3-asr not found") and hint in reason
+    assert hint in engine.doctor(Options())[0].detail
 
 
 def test_options_report_requested_features():

@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from functools import lru_cache
 from pathlib import Path
@@ -27,7 +28,7 @@ from ..segments import build_segments
 from . import hf_cache
 from .base import (
     FEATURE_DIARIZE, FEATURE_MODEL, FEATURE_TIMESTAMPS, Check, Engine, Options, Segment,
-    register,
+    default_engine, register,
 )
 
 _BINARY = "mlx-qwen3-asr"
@@ -52,6 +53,7 @@ _PYANNOTE_LEGACY = "pyannote/speaker-diarization-3.1"
 _UPSTREAM_MAX_SPEAKERS = 8  # mlx-qwen3-asr's --max-speakers default
 
 # Fix commands. `uv tool upgrade` keeps the extras the tool was installed with.
+_INSTALL = 'uv tool install --python 3.12 "mlx-qwen3-asr[diarize]"'
 _REINSTALL = "uv tool upgrade --reinstall mlx-qwen3-asr"
 _REINSTALL_DIARIZE = 'uv tool install --reinstall --python 3.12 "mlx-qwen3-asr[diarize]"'
 _ADD_ALIGNER = 'uv tool install --reinstall --python 3.12 "mlx-qwen3-asr[diarize,aligner]"'
@@ -81,6 +83,14 @@ def resolve_model(model: str | None) -> str:
     if model.startswith("~"):
         return str(Path(model).expanduser())
     return MODEL_ALIASES.get(model.lower(), model)
+
+
+def _not_installed() -> str:
+    if sys.platform != "darwin":
+        return ("not found on PATH — it needs an Apple Silicon Mac; on this machine use "
+                f"--engine {default_engine()}, or `engine: null` in a config file")
+    return (f"not found on PATH — install it: {_INSTALL} (leave out [diarize] if you never label "
+            "speakers; see docs/INSTALL_QWEN.md)")
 
 
 def _tail(text: str, limit: int = 300) -> str:
@@ -149,14 +159,12 @@ def _run(cmd: list[str], env: dict[str, str] | None = None) -> subprocess.Comple
 class QwenMlxEngine(Engine):
     name = "qwen-mlx"
     features = frozenset({FEATURE_MODEL, FEATURE_TIMESTAMPS, FEATURE_DIARIZE})
+    model_help = ("0.6b (default, fast), 1.7b (more accurate, ~2x slower), 0.6b-8bit, 1.7b-8bit, "
+                  "0.6b-4bit, 1.7b-4bit")
 
     def is_available(self) -> tuple[bool, str]:
         if shutil.which(_BINARY) is None:
-            return (
-                False,
-                f"{_BINARY} not found on PATH. See docs/INSTALL_QWEN.md "
-                "(requires Apple Silicon + MLX).",
-            )
+            return False, f"{_BINARY} {_not_installed()}"
         return True, ""
 
     def _command(self, language: str, context: list[str] | None,
@@ -220,8 +228,7 @@ class QwenMlxEngine(Engine):
                timed: bool = False) -> list[Check]:
         path = shutil.which(_BINARY)
         if path is None:
-            return [Check("fail", _BINARY, "not found on PATH — install it: "
-                          "uv tool install mlx-qwen3-asr (see docs/INSTALL_QWEN.md)")]
+            return [Check("fail", _BINARY, _not_installed())]
         version, error = _probe()
         if error:
             return [Check("fail", _BINARY, f"does not start ({error}) — reinstall: {_REINSTALL}")]
